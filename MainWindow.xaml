@@ -132,9 +132,40 @@
             </StackPanel>
 
             <!-- ===== 进程列表 ===== -->
-            <ScrollViewer Grid.Row="3" Style="{StaticResource IosScrollViewer}" Margin="16,0,16,10" VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding Processes}">
-                    <ItemsControl.ItemTemplate>
+            <ListBox Grid.Row="3" Margin="16,0,16,10" BorderThickness="0" Background="Transparent"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     ItemsSource="{Binding Processes}">
+                <ListBox.Resources>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Focusable" Value="False"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter/>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.Resources>
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel/>
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.Template>
+                    <ControlTemplate TargetType="ListBox">
+                        <ScrollViewer Style="{StaticResource IosScrollViewer}" CanContentScroll="True">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </ListBox.Template>
+                <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Border Background="{Binding Converter={StaticResource StaleBrush}}" CornerRadius="14" Padding="14,11" Margin="0,0,0,8">
                                 <Grid>
@@ -181,9 +212,8 @@
                                 </Grid>
                             </Border>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+                    </ListBox.ItemTemplate>
+            </ListBox>
 
             <!-- ===== 空状态 ===== -->
             <TextBlock Grid.Row="3" Text="没有检测到 claude.exe / codex.exe 进程 🎉" Foreground="{StaticResource TextTertiaryBrush}"

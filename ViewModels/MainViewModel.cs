@@ -88,8 +88,30 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         var scanned = _scanner.Scan();
 
-        _allProcesses.Clear();
-        _allProcesses.AddRange(scanned);
+        // 按 PID 合并进已有对象而不是整批替换：新建对象会破坏 ObservableCollection 的身份识别，
+        // 迫使 ItemsControl 在每次 5 秒轮询时重建所有可见行的可视化树，滚动过程中撞上就会明显卡顿。
+        var scannedByPid = scanned.ToDictionary(p => p.Pid);
+        var existingByPid = _allProcesses.ToDictionary(p => p.Pid);
+
+        foreach (var stalePid in existingByPid.Keys.Except(scannedByPid.Keys).ToList())
+        {
+            var stale = existingByPid[stalePid];
+            _allProcesses.Remove(stale);
+        }
+
+        foreach (var fresh in scanned)
+        {
+            if (existingByPid.TryGetValue(fresh.Pid, out var existing))
+            {
+                existing.MemoryMb = fresh.MemoryMb;
+                existing.CpuSeconds = fresh.CpuSeconds;
+                existing.CpuDeltaLastPoll = fresh.CpuDeltaLastPoll;
+            }
+            else
+            {
+                _allProcesses.Add(fresh);
+            }
+        }
 
         RefreshFilterView();
 
@@ -107,6 +129,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         UpdateSelectionState();
     }
 
+    private readonly HashSet<int> _subscribedPids = new();
+
     private void RefreshFilterView()
     {
         IEnumerable<ProcessInfo> filtered = Filter switch
@@ -123,18 +147,37 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _ => filtered
         };
 
-        var selectedPids = Processes.Where(p => p.IsSelected).Select(p => p.Pid).ToHashSet();
+        var target = filtered.OrderByDescending(p => p.Age).ToList();
+        var targetPids = target.Select(p => p.Pid).ToHashSet();
 
-        Processes.Clear();
-        foreach (var p in filtered.OrderByDescending(p => p.Age))
+        // 移除不再属于当前筛选结果的行
+        for (int i = Processes.Count - 1; i >= 0; i--)
         {
-            p.IsSelected = selectedPids.Contains(p.Pid);
-            p.PropertyChanged += (_, e) =>
+            if (!targetPids.Contains(Processes[i].Pid))
             {
-                if (e.PropertyName == nameof(ProcessInfo.IsSelected)) UpdateSelectionState();
-            };
-            Processes.Add(p);
+                _subscribedPids.Remove(Processes[i].Pid);
+                Processes.RemoveAt(i);
+            }
         }
+
+        // 按目标顺序就地插入缺失的行，已存在的行保持原有对象实例（身份不变，ItemsControl 可以复用可视化树）
+        for (int i = 0; i < target.Count; i++)
+        {
+            var p = target[i];
+            if (i >= Processes.Count || Processes[i].Pid != p.Pid)
+            {
+                if (_subscribedPids.Add(p.Pid))
+                {
+                    p.PropertyChanged += OnProcessPropertyChanged;
+                }
+                Processes.Insert(i, p);
+            }
+        }
+    }
+
+    private void OnProcessPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ProcessInfo.IsSelected)) UpdateSelectionState();
     }
 
     private void SelectStale()
