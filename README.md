@@ -28,7 +28,13 @@ Claude Code / Codex 的 VSCode 插件在后台升级、或者标签页没有正�
 - 直接通过 WMI (`Win32_Process`) 读取进程树，无需管理员权限即可读取同用户下的进程信息
 - 自身运行内存占用约 60–150MB，远低于 Electron 方案
 
-## 运行
+## 下载使用
+
+从 [Releases](../../releases) 下载 `ClaudeGuardian-vX.Y.Z-win-x64.zip`，解压后运行 `ClaudeGuardian.exe`。
+
+体积极致轻量（exe 约 600KB），采用 framework-dependent 发布，运行需要机器已安装 **[.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)**（多数装过 Visual Studio / 其他 .NET 应用的 Windows 机器已自带；没有的话双击运行时 Windows 会提示并引导安装）。
+
+## 从源码构建
 
 需要 [.NET 9 SDK](https://dotnet.microsoft.com/download)。
 
@@ -37,10 +43,16 @@ dotnet build
 dotnet run --project ClaudeGuardian.csproj
 ```
 
-或发布单文件可执行程序：
+发布单文件可执行程序（framework-dependent，体积最小）：
 
 ```bash
-dotnet publish -c Release -r win-x64 --self-contained
+dotnet publish -c Release -r win-x64 --self-contained false
+```
+
+如果想要不依赖用户机器预装 .NET 的自包含版本（体积会大到 ~170MB）：
+
+```bash
+dotnet publish -c Release -r win-x64 --self-contained true
 ```
 
 ## 项目结构

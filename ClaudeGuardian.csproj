@@ -11,15 +11,11 @@
     <AssemblyName>ClaudeGuardian</AssemblyName>
     <RootNamespace>ClaudeGuardian</RootNamespace>
 
-    <!-- 性能：AOT 就绪配置，单文件发布，去除无关文化资源 -->
-    <PublishAot>false</PublishAot>
-    <SelfContained>true</SelfContained>
+    <!-- 极致轻量：framework-dependent 单文件，依赖用户机器已装的 .NET 9 Desktop 运行时 -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
-    <PublishReadyToRun>true</PublishReadyToRun>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <TieredPGO>true</TieredPGO>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <ServerGarbageCollection>false</ServerGarbageCollection>
