@@ -37,10 +37,10 @@ public sealed class TrayIconHost : IDisposable
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add(exitItem);
 
-        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+        var exeIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ClaudeGuardian.exe"));
         _icon = new System.Windows.Forms.NotifyIcon
         {
-            Icon = File.Exists(iconPath) ? new Icon(iconPath) : SystemIcons.Application,
+            Icon = exeIcon ?? SystemIcons.Application,
             Visible = true,
             Text = "Claude Guardian",
             ContextMenuStrip = menu
