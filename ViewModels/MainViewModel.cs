@@ -1,0 +1,194 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Threading;
+using ClaudeGuardian.Models;
+using ClaudeGuardian.Services;
+using MessageBox = System.Windows.MessageBox;
+
+namespace ClaudeGuardian.ViewModels;
+
+public enum FilterMode { All, StaleOnly, Today }
+public enum ToolFilterMode { All, ClaudeOnly, CodexOnly }
+
+public sealed class MainViewModel : INotifyPropertyChanged
+{
+    private readonly ProcessScanner _scanner = new();
+    private readonly SystemMemoryService _memService = new();
+    private readonly DispatcherTimer _timer;
+
+    public ObservableCollection<ProcessInfo> Processes { get; } = new();
+
+    private FilterMode _filter = FilterMode.All;
+    public FilterMode Filter
+    {
+        get => _filter;
+        set { if (_filter != value) { _filter = value; OnPropertyChanged(); RefreshFilterView(); } }
+    }
+
+    private ToolFilterMode _toolFilter = ToolFilterMode.All;
+    public ToolFilterMode ToolFilter
+    {
+        get => _toolFilter;
+        set { if (_toolFilter != value) { _toolFilter = value; OnPropertyChanged(); RefreshFilterView(); } }
+    }
+
+    private string _totalClaudeMemory = "0 MB";
+    public string TotalClaudeMemory { get => _totalClaudeMemory; set { _totalClaudeMemory = value; OnPropertyChanged(); } }
+
+    private string _processCount = "0";
+    public string ProcessCount { get => _processCount; set { _processCount = value; OnPropertyChanged(); } }
+
+    private string _staleCount = "0";
+    public string StaleCount { get => _staleCount; set { _staleCount = value; OnPropertyChanged(); } }
+
+    private string _systemMemorySummary = "";
+    public string SystemMemorySummary { get => _systemMemorySummary; set { _systemMemorySummary = value; OnPropertyChanged(); } }
+
+    private double _systemMemoryPercent;
+    public double SystemMemoryPercent { get => _systemMemoryPercent; set { _systemMemoryPercent = value; OnPropertyChanged(); } }
+
+    private string _vmmemSummary = "";
+    public string VmmemSummary { get => _vmmemSummary; set { _vmmemSummary = value; OnPropertyChanged(); } }
+
+    private string _lastUpdated = "";
+    public string LastUpdated { get => _lastUpdated; set { _lastUpdated = value; OnPropertyChanged(); } }
+
+    private bool _hasSelection;
+    public bool HasSelection { get => _hasSelection; set { _hasSelection = value; OnPropertyChanged(); } }
+
+    public RelayCommand RefreshCommand { get; }
+    public RelayCommand SelectStaleCommand { get; }
+    public RelayCommand ClearSelectionCommand { get; }
+    public RelayCommand KillSelectedCommand { get; }
+    public RelayCommand KillOneCommand { get; }
+
+    private readonly List<ProcessInfo> _allProcesses = new();
+
+    public MainViewModel()
+    {
+        RefreshCommand = new RelayCommand(_ => Refresh());
+        SelectStaleCommand = new RelayCommand(_ => SelectStale());
+        ClearSelectionCommand = new RelayCommand(_ => ClearSelection());
+        KillSelectedCommand = new RelayCommand(_ => KillSelected(), _ => HasSelection);
+        KillOneCommand = new RelayCommand(p =>
+        {
+            if (p is ProcessInfo info) KillOne(info);
+        });
+
+        Refresh();
+
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _timer.Tick += (_, _) => Refresh();
+        _timer.Start();
+    }
+
+    public void Refresh()
+    {
+        var scanned = _scanner.Scan();
+
+        _allProcesses.Clear();
+        _allProcesses.AddRange(scanned);
+
+        RefreshFilterView();
+
+        var totalMb = scanned.Sum(p => p.MemoryMb);
+        TotalClaudeMemory = totalMb >= 1024 ? $"{totalMb / 1024:0.00} GB" : $"{totalMb:0} MB";
+        ProcessCount = scanned.Count.ToString();
+        StaleCount = scanned.Count(p => p.IsStaleCandidate).ToString();
+
+        var mem = _memService.GetSnapshot();
+        SystemMemorySummary = $"{mem.UsedGb:0.0} / {mem.TotalGb:0.0} GB";
+        SystemMemoryPercent = mem.UsedPercent;
+        VmmemSummary = mem.VmmemGb > 0 ? $"{mem.VmmemGb:0.0} GB" : "未运行";
+
+        LastUpdated = $"更新于 {DateTime.Now:HH:mm:ss}";
+        UpdateSelectionState();
+    }
+
+    private void RefreshFilterView()
+    {
+        IEnumerable<ProcessInfo> filtered = Filter switch
+        {
+            FilterMode.StaleOnly => _allProcesses.Where(p => p.IsStaleCandidate),
+            FilterMode.Today => _allProcesses.Where(p => p.CreatedAt.Date == DateTime.Today),
+            _ => _allProcesses.AsEnumerable()
+        };
+
+        filtered = ToolFilter switch
+        {
+            ToolFilterMode.ClaudeOnly => filtered.Where(p => p.Tool == ToolKind.Claude),
+            ToolFilterMode.CodexOnly => filtered.Where(p => p.Tool == ToolKind.Codex),
+            _ => filtered
+        };
+
+        var selectedPids = Processes.Where(p => p.IsSelected).Select(p => p.Pid).ToHashSet();
+
+        Processes.Clear();
+        foreach (var p in filtered.OrderByDescending(p => p.Age))
+        {
+            p.IsSelected = selectedPids.Contains(p.Pid);
+            p.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(ProcessInfo.IsSelected)) UpdateSelectionState();
+            };
+            Processes.Add(p);
+        }
+    }
+
+    private void SelectStale()
+    {
+        foreach (var p in Processes)
+        {
+            p.IsSelected = p.IsStaleCandidate;
+        }
+        UpdateSelectionState();
+    }
+
+    private void ClearSelection()
+    {
+        foreach (var p in Processes) p.IsSelected = false;
+        UpdateSelectionState();
+    }
+
+    private void UpdateSelectionState() => HasSelection = Processes.Any(p => p.IsSelected);
+
+    private void KillSelected()
+    {
+        var targets = Processes.Where(p => p.IsSelected).ToList();
+        if (targets.Count == 0) return;
+
+        var result = MessageBox.Show(
+            $"确定要终止选中的 {targets.Count} 个进程吗？\n将释放约 {targets.Sum(t => t.MemoryMb) / 1024:0.00} GB 内存。",
+            "确认清理",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (result != MessageBoxResult.Yes) return;
+
+        foreach (var t in targets)
+        {
+            ProcessScanner.KillProcess(t.Pid);
+        }
+        Refresh();
+    }
+
+    private void KillOne(ProcessInfo info)
+    {
+        var result = MessageBox.Show(
+            $"终止进程 PID {info.Pid}（创建于 {info.CreatedAt:MM-dd HH:mm}）？",
+            "确认终止",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (result != MessageBoxResult.Yes) return;
+
+        ProcessScanner.KillProcess(info.Pid);
+        Refresh();
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
