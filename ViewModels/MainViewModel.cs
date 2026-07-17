@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using ClaudeGuardian.Models;
@@ -66,9 +67,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private readonly List<ProcessInfo> _allProcesses = new();
 
+    private bool _refreshInFlight;
+
     public MainViewModel()
     {
-        RefreshCommand = new RelayCommand(_ => Refresh());
+        RefreshCommand = new RelayCommand(async _ => await RefreshAsync());
         SelectStaleCommand = new RelayCommand(_ => SelectStale());
         ClearSelectionCommand = new RelayCommand(_ => ClearSelection());
         KillSelectedCommand = new RelayCommand(_ => KillSelected(), _ => HasSelection);
@@ -77,56 +80,72 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (p is ProcessInfo info) KillOne(info);
         });
 
-        Refresh();
+        _ = RefreshAsync();
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _timer.Tick += (_, _) => Refresh();
+        _timer.Tick += async (_, _) => await RefreshAsync();
         _timer.Start();
     }
 
-    public void Refresh()
+    /// <summary>
+    /// 供外部（托盘菜单等）同步触发一次刷新；内部转发到异步实现，不阻塞调用方线程。
+    /// </summary>
+    public void Refresh() => _ = RefreshAsync();
+
+    public async Task RefreshAsync()
     {
-        var scanned = _scanner.Scan();
-
-        // 按 PID 合并进已有对象而不是整批替换：新建对象会破坏 ObservableCollection 的身份识别，
-        // 迫使 ItemsControl 在每次 5 秒轮询时重建所有可见行的可视化树，滚动过程中撞上就会明显卡顿。
-        var scannedByPid = scanned.ToDictionary(p => p.Pid);
-        var existingByPid = _allProcesses.ToDictionary(p => p.Pid);
-
-        foreach (var stalePid in existingByPid.Keys.Except(scannedByPid.Keys).ToList())
+        // WMI 查询 + Process 句柄读取都是阻塞式系统调用，之前直接在 DispatcherTimer.Tick（UI 线程）里同步执行，
+        // 每次轮询都会冻结消息泵几十到上百毫秒——这才是"定时卡顿"的真正原因，与列表虚拟化是两回事。
+        // 挪到线程池执行，只有轻量的集合合并和属性赋值留在 UI 线程。
+        if (_refreshInFlight) return;
+        _refreshInFlight = true;
+        try
         {
-            var stale = existingByPid[stalePid];
-            _allProcesses.Remove(stale);
-        }
+            var (scanned, mem) = await Task.Run(() => (_scanner.Scan(), _memService.GetSnapshot()));
 
-        foreach (var fresh in scanned)
+            // 按 PID 合并进已有对象而不是整批替换：新建对象会破坏 ObservableCollection 的身份识别，
+            // 迫使列表在每次轮询时重建所有可见行的可视化树，滚动过程中撞上就会明显卡顿。
+            var scannedByPid = scanned.ToDictionary(p => p.Pid);
+            var existingByPid = _allProcesses.ToDictionary(p => p.Pid);
+
+            foreach (var stalePid in existingByPid.Keys.Except(scannedByPid.Keys).ToList())
+            {
+                var stale = existingByPid[stalePid];
+                _allProcesses.Remove(stale);
+            }
+
+            foreach (var fresh in scanned)
+            {
+                if (existingByPid.TryGetValue(fresh.Pid, out var existing))
+                {
+                    existing.MemoryMb = fresh.MemoryMb;
+                    existing.CpuSeconds = fresh.CpuSeconds;
+                    existing.CpuDeltaLastPoll = fresh.CpuDeltaLastPoll;
+                }
+                else
+                {
+                    _allProcesses.Add(fresh);
+                }
+            }
+
+            RefreshFilterView();
+
+            var totalMb = scanned.Sum(p => p.MemoryMb);
+            TotalClaudeMemory = totalMb >= 1024 ? $"{totalMb / 1024:0.00} GB" : $"{totalMb:0} MB";
+            ProcessCount = scanned.Count.ToString();
+            StaleCount = scanned.Count(p => p.IsStaleCandidate).ToString();
+
+            SystemMemorySummary = $"{mem.UsedGb:0.0} / {mem.TotalGb:0.0} GB";
+            SystemMemoryPercent = mem.UsedPercent;
+            VmmemSummary = mem.VmmemGb > 0 ? $"{mem.VmmemGb:0.0} GB" : "未运行";
+
+            LastUpdated = $"更新于 {DateTime.Now:HH:mm:ss}";
+            UpdateSelectionState();
+        }
+        finally
         {
-            if (existingByPid.TryGetValue(fresh.Pid, out var existing))
-            {
-                existing.MemoryMb = fresh.MemoryMb;
-                existing.CpuSeconds = fresh.CpuSeconds;
-                existing.CpuDeltaLastPoll = fresh.CpuDeltaLastPoll;
-            }
-            else
-            {
-                _allProcesses.Add(fresh);
-            }
+            _refreshInFlight = false;
         }
-
-        RefreshFilterView();
-
-        var totalMb = scanned.Sum(p => p.MemoryMb);
-        TotalClaudeMemory = totalMb >= 1024 ? $"{totalMb / 1024:0.00} GB" : $"{totalMb:0} MB";
-        ProcessCount = scanned.Count.ToString();
-        StaleCount = scanned.Count(p => p.IsStaleCandidate).ToString();
-
-        var mem = _memService.GetSnapshot();
-        SystemMemorySummary = $"{mem.UsedGb:0.0} / {mem.TotalGb:0.0} GB";
-        SystemMemoryPercent = mem.UsedPercent;
-        VmmemSummary = mem.VmmemGb > 0 ? $"{mem.VmmemGb:0.0} GB" : "未运行";
-
-        LastUpdated = $"更新于 {DateTime.Now:HH:mm:ss}";
-        UpdateSelectionState();
     }
 
     private readonly HashSet<int> _subscribedPids = new();

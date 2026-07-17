@@ -66,15 +66,15 @@ public sealed class TrayIconHost : IDisposable
         _window.Activate();
     }
 
-    private void QuickCleanStale()
+    private async void QuickCleanStale()
     {
-        _vm.Refresh();
+        await _vm.RefreshAsync();
         var stale = _vm.Processes.Where(p => p.IsStaleCandidate).ToList();
         foreach (var p in stale)
         {
             Services.ProcessScanner.KillProcess(p.Pid);
         }
-        _vm.Refresh();
+        await _vm.RefreshAsync();
 
         _icon.ShowBalloonTip(3000, "Claude Guardian",
             stale.Count > 0 ? $"已清理 {stale.Count} 个僵尸进程" : "没有发现僵尸进程",
