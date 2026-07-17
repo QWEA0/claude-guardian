@@ -34,7 +34,15 @@ public sealed class ProcessInfo : INotifyPropertyChanged
     public string WorkspaceHint { get; init; } = string.Empty;
     public string CommandLineShort { get; init; } = string.Empty;
 
-    public string ToolDisplay => Tool == ToolKind.Claude ? "Claude" : "Codex";
+    public string ToolDisplay
+    {
+        get
+        {
+            if (Name.Equals("claude.exe", StringComparison.OrdinalIgnoreCase)) return "Claude";
+            if (Name.Equals("codex.exe", StringComparison.OrdinalIgnoreCase)) return "Codex";
+            return Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Name[..^4] : Name;
+        }
+    }
     public string SourceDisplay => Source switch
     {
         SourceKind.VsCodePlugin => "VSCode 插件",
@@ -85,9 +93,13 @@ public sealed class ProcessInfo : INotifyPropertyChanged
     public string MemoryDisplay => MemoryMb >= 1024 ? $"{MemoryMb / 1024:0.00} GB" : $"{MemoryMb:0} MB";
     public string CpuDisplay => CpuSeconds >= 60 ? $"{CpuSeconds / 60:0.0} 分钟" : $"{CpuSeconds:0.0} 秒";
 
-    public bool IsIdle => CpuDeltaLastPoll < 0.05;
+    /// <summary>判定阈值由外部（设置面板）注入，默认沿用旧行为（12 小时 / 0.05）。</summary>
+    public double StaleIdleHours { get; set; } = 12;
+    public double StaleCpuDeltaThreshold { get; set; } = 0.05;
 
-    public bool IsStaleCandidate => Age.TotalHours >= 12 && IsIdle;
+    public bool IsIdle => CpuDeltaLastPoll < StaleCpuDeltaThreshold;
+
+    public bool IsStaleCandidate => Age.TotalHours >= StaleIdleHours && IsIdle;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>

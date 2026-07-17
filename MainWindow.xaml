@@ -36,6 +36,8 @@
                 <TextBlock Text="Claude Guardian" Foreground="{StaticResource TextSecondaryBrush}"
                            FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="18,0,0,0"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <Button Content="⚙" Width="32" Height="26" Style="{StaticResource IosGhostButton}"
+                            Padding="0" FontSize="13" Click="Settings_Click" Margin="0,0,4,0"/>
                     <Button Content="—" Width="32" Height="26" Style="{StaticResource IosGhostButton}"
                             Padding="0" FontSize="14" Click="Minimize_Click" Margin="0,0,4,0"/>
                     <Button Content="✕" Width="32" Height="26" Style="{StaticResource IosGhostButton}"

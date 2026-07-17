@@ -6,7 +6,7 @@ using ClaudeGuardian.Models;
 namespace ClaudeGuardian.Services;
 
 /// <summary>
-/// 通过 WMI 一次性拉取 claude.exe / codex.exe 进程快照，并解析父进程名称用于来源分类。
+/// 通过 WMI 一次性拉取用户配置的目标进程快照，并解析父进程名称用于来源分类。
 /// 用 WMI 而非逐个 Process.GetProcessById 是因为需要 CommandLine 和 ParentProcessId，
 /// 这两者 System.Diagnostics.Process 拿不到，只能查 Win32_Process。
 /// </summary>
@@ -15,10 +15,14 @@ public sealed class ProcessScanner
     private static readonly Regex VersionRegex = new(@"claude-code-(\d+\.\d+\.\d+)", RegexOptions.Compiled);
     private readonly Dictionary<int, (double cpu, DateTime at)> _lastCpuSample = new();
 
-    public IReadOnlyList<ProcessInfo> Scan()
+    private static string EscapeWql(string s) => s.Replace("'", "''");
+
+    public IReadOnlyList<ProcessInfo> Scan(IReadOnlyCollection<string> watchedProcessNames)
     {
         var results = new List<ProcessInfo>();
         var now = DateTime.Now;
+
+        if (watchedProcessNames.Count == 0) return results;
 
         // 一次性拉取所有进程的 Pid->Name 映射，用于解析父进程名称（父进程可能已退出，查不到也没关系）
         var pidToName = new Dictionary<int, string>();
@@ -35,9 +39,10 @@ public sealed class ProcessScanner
             }
         }
 
+        var nameFilter = string.Join(" OR ", watchedProcessNames.Select(n => $"Name='{EscapeWql(n)}'"));
         using var searcher = new ManagementObjectSearcher(
             "SELECT ProcessId, ParentProcessId, Name, CreationDate, CommandLine " +
-            "FROM Win32_Process WHERE Name='claude.exe' OR Name='codex.exe'");
+            $"FROM Win32_Process WHERE {nameFilter}");
 
         using var collection = searcher.Get();
 
@@ -54,7 +59,7 @@ public sealed class ProcessScanner
                     ? now
                     : ManagementDateTimeConverter.ToDateTime(creationRaw);
 
-                var tool = name == "codex.exe" ? ToolKind.Codex : ToolKind.Claude;
+                var tool = name.Equals("codex.exe", StringComparison.OrdinalIgnoreCase) ? ToolKind.Codex : ToolKind.Claude;
 
                 double memMb = 0, cpuSeconds = 0;
                 try

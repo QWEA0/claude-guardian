@@ -13,12 +13,16 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        _viewModel = new MainViewModel();
+        _viewModel = new MainViewModel
+        {
+            ConfirmAsync = (title, message) => ConfirmDialog.ShowAsync(this, title, message)
+        };
         DataContext = _viewModel;
 
         Loaded += (_, _) =>
         {
             _tray = new TrayIconHost(this, _viewModel);
+            _viewModel.NotifyAutoClean = msg => _tray.ShowBalloon("Claude Guardian", msg);
         };
 
         Closing += (_, e) =>
@@ -48,6 +52,12 @@ public partial class MainWindow : Window
     private void Minimize_Click(object sender, RoutedEventArgs e) => Hide();
 
     private void Close_Click(object sender, RoutedEventArgs e) => Hide();
+
+    private void Settings_Click(object sender, RoutedEventArgs e)
+    {
+        var settingsWindow = new SettingsWindow(_viewModel) { Owner = this };
+        settingsWindow.ShowDialog();
+    }
 
     private void FilterAll_Click(object sender, RoutedEventArgs e) => _viewModel.Filter = FilterMode.All;
     private void FilterToday_Click(object sender, RoutedEventArgs e) => _viewModel.Filter = FilterMode.Today;

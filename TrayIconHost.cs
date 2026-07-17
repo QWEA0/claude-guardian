@@ -3,14 +3,12 @@ using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using ClaudeGuardian.ViewModels;
-using Application = System.Windows.Application;
-using MenuItem = System.Windows.Forms.ToolStripMenuItem;
 
 namespace ClaudeGuardian;
 
 /// <summary>
-/// 常驻托盘图标：显示当前 claude.exe 总内存占用，双击打开主窗口，
-/// 右键菜单可直接一键清理疑似僵尸进程而无需打开窗口。
+/// 常驻托盘图标：显示当前监控进程总内存占用，双击打开主窗口，
+/// 右键弹出自绘 iOS 风格菜单（而非系统原生 ContextMenuStrip）。
 /// </summary>
 public sealed class TrayIconHost : IDisposable
 {
@@ -18,39 +16,53 @@ public sealed class TrayIconHost : IDisposable
     private readonly MainWindow _window;
     private readonly MainViewModel _vm;
     private readonly DispatcherTimer _tooltipTimer;
+    private TrayMenuWindow? _openMenu;
 
     public TrayIconHost(MainWindow window, MainViewModel vm)
     {
         _window = window;
         _vm = vm;
 
-        var menu = new System.Windows.Forms.ContextMenuStrip();
-        var openItem = new MenuItem("打开面板");
-        openItem.Click += (_, _) => ShowWindow();
-        var staleItem = new MenuItem("一键清理僵尸进程");
-        staleItem.Click += (_, _) => QuickCleanStale();
-        var exitItem = new MenuItem("退出");
-        exitItem.Click += (_, _) => _window.ExitApp();
-
-        menu.Items.Add(openItem);
-        menu.Items.Add(staleItem);
-        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add(exitItem);
-
         var exeIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ClaudeGuardian.exe"));
         _icon = new System.Windows.Forms.NotifyIcon
         {
             Icon = exeIcon ?? SystemIcons.Application,
             Visible = true,
-            Text = "Claude Guardian",
-            ContextMenuStrip = menu
+            Text = "Claude Guardian"
         };
         _icon.DoubleClick += (_, _) => ShowWindow();
+        _icon.MouseUp += Icon_MouseUp;
 
         _tooltipTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _tooltipTimer.Tick += (_, _) => UpdateTooltip();
         _tooltipTimer.Start();
         UpdateTooltip();
+    }
+
+    private void Icon_MouseUp(object? sender, System.Windows.Forms.MouseEventArgs e)
+    {
+        if (e.Button != System.Windows.Forms.MouseButtons.Right) return;
+        if (_openMenu is { IsVisible: true }) return;
+
+        var cursor = System.Windows.Forms.Cursor.Position;
+        // WinForms 屏幕坐标是物理像素，WPF Window.Left/Top 是 DIP，按主屏 DPI 缩放换算
+        var dpiScale = GetDpiScale(_window);
+
+        var menu = new TrayMenuWindow();
+        _openMenu = menu;
+        menu.OpenPanelRequested += ShowWindow;
+        menu.QuickCleanRequested += QuickCleanStale;
+        menu.SettingsRequested += ShowSettings;
+        menu.ExitRequested += () => _window.ExitApp();
+        menu.Closed += (_, _) => _openMenu = null;
+
+        menu.ShowAt(cursor.X / dpiScale, cursor.Y / dpiScale);
+    }
+
+    private static double GetDpiScale(Window window)
+    {
+        var source = PresentationSource.FromVisual(window);
+        return source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
     }
 
     private void UpdateTooltip()
@@ -66,6 +78,13 @@ public sealed class TrayIconHost : IDisposable
         _window.Activate();
     }
 
+    private void ShowSettings()
+    {
+        var settingsWindow = new SettingsWindow(_vm) { Owner = _window };
+        settingsWindow.Show();
+        settingsWindow.Activate();
+    }
+
     private async void QuickCleanStale()
     {
         await _vm.RefreshAsync();
@@ -76,14 +95,17 @@ public sealed class TrayIconHost : IDisposable
         }
         await _vm.RefreshAsync();
 
-        _icon.ShowBalloonTip(3000, "Claude Guardian",
-            stale.Count > 0 ? $"已清理 {stale.Count} 个僵尸进程" : "没有发现僵尸进程",
-            System.Windows.Forms.ToolTipIcon.Info);
+        ShowBalloon("Claude Guardian",
+            stale.Count > 0 ? $"已清理 {stale.Count} 个僵尸进程" : "没有发现僵尸进程");
     }
+
+    /// <summary>用自绘 Toast 替代系统气泡通知，保持与应用整体视觉一致。</summary>
+    public void ShowBalloon(string title, string message) => ToastWindow.ShowToast(title, message);
 
     public void Dispose()
     {
         _tooltipTimer.Stop();
+        _openMenu?.Close();
         _icon.Visible = false;
         _icon.Dispose();
     }

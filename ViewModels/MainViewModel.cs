@@ -2,11 +2,9 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
-using System.Windows;
 using System.Windows.Threading;
 using ClaudeGuardian.Models;
 using ClaudeGuardian.Services;
-using MessageBox = System.Windows.MessageBox;
 
 namespace ClaudeGuardian.ViewModels;
 
@@ -17,7 +15,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
 {
     private readonly ProcessScanner _scanner = new();
     private readonly SystemMemoryService _memService = new();
-    private readonly DispatcherTimer _timer;
+    private readonly SettingsService _settingsService = new();
+    private DispatcherTimer _timer;
+
+    public AppSettings Settings { get; private set; }
+
+    /// <summary>由 MainWindow 注入，用于弹出自绘确认框，避免 ViewModel 直接依赖具体窗口实现。</summary>
+    public Func<string, string, Task<bool>>? ConfirmAsync { get; set; }
+
+    /// <summary>自动清理执行后的通知回调（用于托盘气泡提示）。</summary>
+    public Action<string>? NotifyAutoClean { get; set; }
 
     public ObservableCollection<ProcessInfo> Processes { get; } = new();
 
@@ -71,20 +78,37 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public MainViewModel()
     {
+        Settings = _settingsService.Load();
+
         RefreshCommand = new RelayCommand(async _ => await RefreshAsync());
         SelectStaleCommand = new RelayCommand(_ => SelectStale());
         ClearSelectionCommand = new RelayCommand(_ => ClearSelection());
-        KillSelectedCommand = new RelayCommand(_ => KillSelected(), _ => HasSelection);
-        KillOneCommand = new RelayCommand(p =>
+        KillSelectedCommand = new RelayCommand(async _ => await KillSelectedAsync(), _ => HasSelection);
+        KillOneCommand = new RelayCommand(async p =>
         {
-            if (p is ProcessInfo info) KillOne(info);
+            if (p is ProcessInfo info) await KillOneAsync(info);
         });
 
         _ = RefreshAsync();
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Settings.PollIntervalSeconds) };
         _timer.Tick += async (_, _) => await RefreshAsync();
         _timer.Start();
+    }
+
+    /// <summary>设置面板保存后调用：持久化 + 应用轮询间隔等运行时可变项。</summary>
+    public void ApplySettings(AppSettings updated)
+    {
+        Settings = updated;
+        _settingsService.Save(Settings);
+
+        _timer.Stop();
+        _timer.Interval = TimeSpan.FromSeconds(Settings.PollIntervalSeconds);
+        _timer.Start();
+
+        AutoStartService.SetEnabled(Settings.AutoStartWithWindows);
+
+        _ = RefreshAsync();
     }
 
     /// <summary>
@@ -94,14 +118,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public async Task RefreshAsync()
     {
-        // WMI 查询 + Process 句柄读取都是阻塞式系统调用，之前直接在 DispatcherTimer.Tick（UI 线程）里同步执行，
-        // 每次轮询都会冻结消息泵几十到上百毫秒——这才是"定时卡顿"的真正原因，与列表虚拟化是两回事。
-        // 挪到线程池执行，只有轻量的集合合并和属性赋值留在 UI 线程。
+        // WMI 查询 + Process 句柄读取都是阻塞式系统调用，不能直接在 DispatcherTimer.Tick（UI 线程）里同步执行，
+        // 否则每次轮询都会冻结消息泵几十到上百毫秒。挪到线程池执行，只有轻量的集合合并和属性赋值留在 UI 线程。
         if (_refreshInFlight) return;
         _refreshInFlight = true;
         try
         {
-            var (scanned, mem) = await Task.Run(() => (_scanner.Scan(), _memService.GetSnapshot()));
+            var watched = Settings.WatchedProcessNames;
+            var staleIdleHours = Settings.StaleIdleHours;
+            var staleCpuThreshold = Settings.StaleCpuDeltaThreshold;
+
+            var (scanned, mem) = await Task.Run(() => (_scanner.Scan(watched), _memService.GetSnapshot()));
+
+            foreach (var p in scanned)
+            {
+                p.StaleIdleHours = staleIdleHours;
+                p.StaleCpuDeltaThreshold = staleCpuThreshold;
+            }
 
             // 按 PID 合并进已有对象而不是整批替换：新建对象会破坏 ObservableCollection 的身份识别，
             // 迫使列表在每次轮询时重建所有可见行的可视化树，滚动过程中撞上就会明显卡顿。
@@ -121,6 +154,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     existing.MemoryMb = fresh.MemoryMb;
                     existing.CpuSeconds = fresh.CpuSeconds;
                     existing.CpuDeltaLastPoll = fresh.CpuDeltaLastPoll;
+                    existing.StaleIdleHours = staleIdleHours;
+                    existing.StaleCpuDeltaThreshold = staleCpuThreshold;
                 }
                 else
                 {
@@ -141,11 +176,45 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
             LastUpdated = $"更新于 {DateTime.Now:HH:mm:ss}";
             UpdateSelectionState();
+
+            await RunAutoCleanAsync();
         }
         finally
         {
             _refreshInFlight = false;
         }
+    }
+
+    /// <summary>
+    /// 自动清理规则引擎：满足条件的进程无需人工确认直接终止。
+    /// 在每次 RefreshAsync 末尾运行，使用的是这一轮刚采集到的最新数据，不会误杀已经不存在的进程。
+    /// </summary>
+    private async Task RunAutoCleanAsync()
+    {
+        var rule = Settings.AutoClean;
+        if (!rule.Enabled) return;
+
+        var candidates = _allProcesses.Where(p =>
+        {
+            var idleEnough = p.Age.TotalHours >= rule.IdleHours && p.IsIdle;
+            var memEnough = rule.MemoryThresholdMb > 0 && p.MemoryMb >= rule.MemoryThresholdMb;
+
+            // “要求闲置”开启时，无论走哪个条件都必须先闲置——避免误杀仍在正常工作的进程；
+            // 关闭时允许仅按内存超限清理，哪怕进程当前活跃（用户明确要的激进模式）。
+            return rule.RequireIdle ? idleEnough || (memEnough && p.IsIdle) : idleEnough || memEnough;
+        }).ToList();
+
+        if (candidates.Count == 0) return;
+
+        var freedMb = candidates.Sum(c => c.MemoryMb);
+        foreach (var c in candidates)
+        {
+            ProcessScanner.KillProcess(c.Pid);
+        }
+
+        NotifyAutoClean?.Invoke($"自动清理已终止 {candidates.Count} 个进程，释放约 {freedMb / 1024:0.00} GB 内存");
+
+        await Task.Run(() => _scanner.Scan(Settings.WatchedProcessNames)); // 刷新内部 CPU 采样缓存，避免残留已退出 PID
     }
 
     private readonly HashSet<int> _subscribedPids = new();
@@ -216,38 +285,36 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void UpdateSelectionState() => HasSelection = Processes.Any(p => p.IsSelected);
 
-    private void KillSelected()
+    private async Task KillSelectedAsync()
     {
         var targets = Processes.Where(p => p.IsSelected).ToList();
         if (targets.Count == 0) return;
 
-        var result = MessageBox.Show(
-            $"确定要终止选中的 {targets.Count} 个进程吗？\n将释放约 {targets.Sum(t => t.MemoryMb) / 1024:0.00} GB 内存。",
-            "确认清理",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+        var confirmed = ConfirmAsync is null
+            || await ConfirmAsync(
+                "确认清理",
+                $"确定要终止选中的 {targets.Count} 个进程吗？\n将释放约 {targets.Sum(t => t.MemoryMb) / 1024:0.00} GB 内存。");
 
-        if (result != MessageBoxResult.Yes) return;
+        if (!confirmed) return;
 
         foreach (var t in targets)
         {
             ProcessScanner.KillProcess(t.Pid);
         }
-        Refresh();
+        await RefreshAsync();
     }
 
-    private void KillOne(ProcessInfo info)
+    private async Task KillOneAsync(ProcessInfo info)
     {
-        var result = MessageBox.Show(
-            $"终止进程 PID {info.Pid}（创建于 {info.CreatedAt:MM-dd HH:mm}）？",
-            "确认终止",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+        var confirmed = ConfirmAsync is null
+            || await ConfirmAsync(
+                "确认终止",
+                $"终止进程 PID {info.Pid}（创建于 {info.CreatedAt:MM-dd HH:mm}）？");
 
-        if (result != MessageBoxResult.Yes) return;
+        if (!confirmed) return;
 
         ProcessScanner.KillProcess(info.Pid);
-        Refresh();
+        await RefreshAsync();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
