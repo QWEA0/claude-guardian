@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using WpfApplication = System.Windows.Application;
 
@@ -7,6 +8,15 @@ public partial class App : WpfApplication
 {
     private void Application_Startup(object sender, StartupEventArgs e)
     {
+        // 常驻托盘应用一旦被未捕获异常带崩，用户毫无预兆——托盘图标直接消失，
+        // 后台监控和自动清理规则也随之停摆。兜底记录日志而不是让进程终止，
+        // 只有明确无法恢复的场景才应该真正崩溃。
+        DispatcherUnhandledException += (_, args) =>
+        {
+            TryLogCrash(args.Exception);
+            args.Handled = true;
+        };
+
         var startMinimized = e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
 
         var window = new MainWindow();
@@ -20,6 +30,21 @@ public partial class App : WpfApplication
         else
         {
             window.Show();
+        }
+    }
+
+    private static void TryLogCrash(Exception ex)
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClaudeGuardian");
+            Directory.CreateDirectory(dir);
+            var logPath = Path.Combine(dir, "crash.log");
+            File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
+        }
+        catch
+        {
+            // 连日志都写不了就放弃，不能让日志记录本身再引发一次异常
         }
     }
 }
