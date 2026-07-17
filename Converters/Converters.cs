@@ -67,14 +67,34 @@ public sealed class MemoryHeatConverter : IValueConverter
         throw new NotSupportedException();
 }
 
-/// <summary>百分比（0-100）转换为 Grid 星形列宽比例，配合第二列 * 使用形成进度条效果。</summary>
+/// <summary>
+/// 百分比（0-100）转换为 Grid 星形列宽比例。
+/// 两列 Star 权重的实际占比是"该列权重 / 两列权重之和"，不是"该列权重本身"——
+/// 之前第一列用 0~1 的 ratio、第二列固定 1*，导致 90% 用量只渲染出约 47% 的视觉宽度。
+/// 这里让两列权重之和恒为 100，第一列直接取 percent，第二列取 100-percent（见 InversePercentToRatioConverter），
+/// 这样"该列权重/权重之和"就精确等于 percent/100。
+/// </summary>
 public sealed class PercentToRatioConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
         var percent = value is double d ? d : 0;
-        var ratio = Math.Clamp(percent / 100.0, 0.0, 1.0);
-        return new GridLength(ratio, GridUnitType.Star);
+        var clamped = Math.Clamp(percent, 0.0, 100.0);
+        return new GridLength(clamped, GridUnitType.Star);
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>与 PercentToRatioConverter 配套使用，用于进度条的剩余（空白）部分列宽。</summary>
+public sealed class InversePercentToRatioConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var percent = value is double d ? d : 0;
+        var clamped = Math.Clamp(percent, 0.0, 100.0);
+        return new GridLength(100.0 - clamped, GridUnitType.Star);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>

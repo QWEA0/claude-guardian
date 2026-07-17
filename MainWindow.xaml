@@ -15,6 +15,7 @@
         <conv:StaleToBrushConverter x:Key="StaleBrush"/>
         <conv:MemoryHeatConverter x:Key="MemHeat"/>
         <conv:PercentToRatioConverter x:Key="PercentToRatio"/>
+        <conv:InversePercentToRatioConverter x:Key="InversePercentToRatio"/>
         <conv:CountToVisibilityConverter x:Key="CountToVis"/>
     </Window.Resources>
 
@@ -86,7 +87,7 @@
                         <Grid HorizontalAlignment="Stretch">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="{Binding SystemMemoryPercent, Converter={StaticResource PercentToRatio}}"/>
-                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="{Binding SystemMemoryPercent, Converter={StaticResource InversePercentToRatio}}"/>
                             </Grid.ColumnDefinitions>
                             <Border Grid.Column="0" CornerRadius="3" Background="{StaticResource AccentBlueBrush}"/>
                         </Grid>
