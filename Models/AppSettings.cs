@@ -32,4 +32,14 @@ public sealed class AppSettings
 
     /// <summary>自动清理规则：后台定时按条件自动终止进程，无需人工点击</summary>
     public AutoCleanRule AutoClean { get; set; } = new();
+
+    /// <summary>
+    /// 是否定时自动清空 Windows 待机内存列表（Standby List）。
+    /// 注意：这只是让任务管理器数字变小，不会真正增加可用内存上限，
+    /// 清空后重新打开最近用过的文件/程序会因为缓存丢失而略慢。默认关闭。
+    /// </summary>
+    public bool AutoCleanStandbyList { get; set; }
+
+    /// <summary>自动清缓存的间隔（分钟）</summary>
+    public int CleanStandbyIntervalMinutes { get; set; } = 5;
 }

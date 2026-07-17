@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using ClaudeGuardian.Services;
 using WpfApplication = System.Windows.Application;
 
 namespace ClaudeGuardian;
@@ -8,6 +9,15 @@ public partial class App : WpfApplication
 {
     private void Application_Startup(object sender, StartupEventArgs e)
     {
+        // --clean-standby 是提权子进程专用入口（见 StandbyListCleaner.CleanViaElevatedChildAsync）：
+        // 只执行一次清理动作就退出，不创建任何窗口，不走常规启动流程。
+        if (StandbyListCleaner.IsCleanStandbyArg(e.Args))
+        {
+            var ok = StandbyListCleaner.CleanNow();
+            Shutdown(ok ? 0 : 1);
+            return;
+        }
+
         // 常驻托盘应用一旦被未捕获异常带崩，用户毫无预兆——托盘图标直接消失，
         // 后台监控和自动清理规则也随之停摆。兜底记录日志而不是让进程终止，
         // 只有明确无法恢复的场景才应该真正崩溃。

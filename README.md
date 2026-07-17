@@ -16,6 +16,7 @@ Claude Code / Codex 的 VSCode 插件在后台升级、或者标签页没有正�
 - 分段筛选（全部 / 今日 / 疑似僵尸，仅 Claude / 仅 Codex）
 - 多选批量终止，或单条终止
 - **自动清理规则引擎**：可配置按闲置时长 / 内存超限后台自动终止进程，无需人工确认（默认关闭）
+- **释放Windows系统占用内存**：一键清空系统待机内存列表（Standby List），仅需一次 UAC 确认，可手动触发或定时自动执行（默认关闭）——注意这只是让任务管理器数字变小，不会真正提升可用内存上限，详见下方说明
 - **设置面板**：监听进程名单增删、疑似僵尸阈值、轮询间隔、开机自启动、自动清理规则，全部可视化配置并持久化，无需重新构建
 - 系统托盘常驻，双击打开面板，右键弹出自绘菜单（打开面板 / 一键清理僵尸 / 设置 / 退出）
 - 概览卡片：总占用、进程数、vmmem(WSL2) 占用、系统内存进度条
@@ -77,7 +78,8 @@ ClaudeGuardian/
 │   ├── ProcessScanner.cs      WMI 进程扫描核心
 │   ├── SystemMemoryService.cs 系统内存 / vmmem 读取
 │   ├── SettingsService.cs     设置读写（%AppData%\ClaudeGuardian\settings.json）
-│   └── AutoStartService.cs    开机自启动（HKCU Run 键）
+│   ├── AutoStartService.cs    开机自启动（HKCU Run 键）
+│   └── StandbyListCleaner.cs  释放Windows系统占用内存（待机内存列表 + UAC 提权子进程）
 ├── ViewModels/
 │   └── MainViewModel.cs       主视图模型，含自动清理规则引擎
 ├── Converters/
@@ -105,6 +107,16 @@ ClaudeGuardian/
 - 「要求先闲置」关闭时：闲置超时 **或** 内存超限（哪怕进程当前活跃）→ 终止
 
 内存阈值设为 0 表示不启用内存条件，仅按闲置时长判断。规则引擎实现在 [`ViewModels/MainViewModel.cs`](ViewModels/MainViewModel.cs) 的 `RunAutoCleanAsync`。
+
+## 释放Windows系统占用内存
+
+设置面板「释放Windows系统占用内存」用于清空 Windows 的待机内存列表（Standby List）——这是系统主动做的文件缓存，本质上是**可立即回收的空闲内存**，不是真正被占用、无法使用的内存。
+
+**清空它能让任务管理器/资源监视器里的"已用内存"数字立刻变小，但不会真正提升可用内存上限**，因为这部分内存本来就能被新程序随时抢占。清空后的唯一实际影响是：之前缓存的文件/程序需要重新从磁盘读取，短暂地变慢一点。
+
+如果你遇到的是真正的内存不足（程序卡顿、报错），更有效的办法是清理本工具监控的僵尸进程或关闭不需要的应用，而不是依赖这个功能。
+
+实现方式：调用 Windows 原生 `NtSetSystemInformation` API（`SystemMemoryListInformation` + `MemoryPurgeStandbyList`），需要 `SeProfileSingleProcessPrivilege` 权限。为了不让主程序整体以管理员身份运行，每次触发会拉起一个带 UAC 提权的自身临时子进程（`ClaudeGuardian.exe --clean-standby`）只执行这一次清理就退出，主程序全程保持普通权限。代码见 [`Services/StandbyListCleaner.cs`](Services/StandbyListCleaner.cs)。
 
 ## 贡献
 

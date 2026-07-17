@@ -32,6 +32,9 @@ public partial class SettingsWindow : Window
         RequireIdleToggle.IsChecked = s.AutoClean.RequireIdle;
         AutoCleanMemSlider.Value = s.AutoClean.MemoryThresholdMb;
 
+        AutoCleanStandbyToggle.IsChecked = s.AutoCleanStandbyList;
+        StandbyIntervalSlider.Value = s.CleanStandbyIntervalMinutes;
+
         UpdateAllLabels();
         _isInitializing = false;
     }
@@ -43,6 +46,7 @@ public partial class SettingsWindow : Window
         CpuThresholdLabel.Text = $"{CpuThresholdSlider.Value:0.00}（数值越小越容易判定为闲置）";
         AutoCleanIdleHoursLabel.Text = $"{AutoCleanIdleHoursSlider.Value:0.0} 小时";
         AutoCleanMemLabel.Text = AutoCleanMemSlider.Value <= 0 ? "不启用" : $"{AutoCleanMemSlider.Value:0} MB";
+        StandbyIntervalLabel.Text = $"每 {(int)StandbyIntervalSlider.Value} 分钟清理一次";
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -104,6 +108,22 @@ public partial class SettingsWindow : Window
         UpdateAllLabels();
     }
 
+    private void StandbyIntervalSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isInitializing) return;
+        UpdateAllLabels();
+    }
+
+    private async void CleanStandbyNow_Click(object sender, RoutedEventArgs e)
+    {
+        var confirmed = await ConfirmDialog.ShowAsync(this, "释放系统占用内存",
+            "将弹出 Windows 管理员权限确认框。释放只会让任务管理器数字变小，不会真正增加可用内存，且之后重新打开最近用过的文件会略慢，确定继续吗？",
+            "继续", danger: false);
+        if (!confirmed) return;
+
+        await _mainViewModel.CleanStandbyListAsync(silent: false);
+    }
+
     private async void ResetDefaults_Click(object sender, RoutedEventArgs e)
     {
         var confirmed = await ConfirmDialog.ShowAsync(this, "恢复默认设置",
@@ -123,6 +143,8 @@ public partial class SettingsWindow : Window
         AutoCleanIdleHoursSlider.Value = defaults.AutoClean.IdleHours;
         RequireIdleToggle.IsChecked = defaults.AutoClean.RequireIdle;
         AutoCleanMemSlider.Value = defaults.AutoClean.MemoryThresholdMb;
+        AutoCleanStandbyToggle.IsChecked = defaults.AutoCleanStandbyList;
+        StandbyIntervalSlider.Value = defaults.CleanStandbyIntervalMinutes;
         _isInitializing = false;
         UpdateAllLabels();
     }
@@ -148,7 +170,9 @@ public partial class SettingsWindow : Window
                 IdleHours = AutoCleanIdleHoursSlider.Value,
                 MemoryThresholdMb = AutoCleanMemSlider.Value,
                 RequireIdle = RequireIdleToggle.IsChecked == true
-            }
+            },
+            AutoCleanStandbyList = AutoCleanStandbyToggle.IsChecked == true,
+            CleanStandbyIntervalMinutes = (int)StandbyIntervalSlider.Value
         };
 
         _mainViewModel.ApplySettings(updated);

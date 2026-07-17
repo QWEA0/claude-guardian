@@ -51,6 +51,7 @@ public sealed class SettingsService
         s.StaleCpuDeltaThreshold = Math.Max(0, s.StaleCpuDeltaThreshold);
         s.AutoClean.IdleHours = Math.Max(0.5, s.AutoClean.IdleHours);
         s.AutoClean.MemoryThresholdMb = Math.Max(0, s.AutoClean.MemoryThresholdMb);
+        s.CleanStandbyIntervalMinutes = Math.Clamp(s.CleanStandbyIntervalMinutes, 1, 180);
         return s;
     }
 }

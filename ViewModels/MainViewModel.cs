@@ -17,6 +17,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly SystemMemoryService _memService = new();
     private readonly SettingsService _settingsService = new();
     private DispatcherTimer _timer;
+    private DispatcherTimer _standbyCleanTimer;
 
     public AppSettings Settings { get; private set; }
 
@@ -25,6 +26,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     /// <summary>自动清理执行后的通知回调（用于托盘气泡提示）。</summary>
     public Action<string>? NotifyAutoClean { get; set; }
+
+    private bool _standbyCleanInFlight;
 
     public ObservableCollection<ProcessInfo> Processes { get; } = new();
 
@@ -94,6 +97,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Settings.PollIntervalSeconds) };
         _timer.Tick += async (_, _) => await RefreshAsync();
         _timer.Start();
+
+        _standbyCleanTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Settings.CleanStandbyIntervalMinutes) };
+        _standbyCleanTimer.Tick += async (_, _) => await CleanStandbyListAsync(silent: true);
+        if (Settings.AutoCleanStandbyList) _standbyCleanTimer.Start();
     }
 
     /// <summary>设置面板保存后调用：持久化 + 应用轮询间隔等运行时可变项。</summary>
@@ -106,9 +113,42 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _timer.Interval = TimeSpan.FromSeconds(Settings.PollIntervalSeconds);
         _timer.Start();
 
+        _standbyCleanTimer.Stop();
+        _standbyCleanTimer.Interval = TimeSpan.FromMinutes(Settings.CleanStandbyIntervalMinutes);
+        if (Settings.AutoCleanStandbyList) _standbyCleanTimer.Start();
+
         AutoStartService.SetEnabled(Settings.AutoStartWithWindows);
 
         _ = RefreshAsync();
+    }
+
+    /// <summary>
+    /// 清空 Windows 待机内存列表（Standby List）。这只是把系统缓存的"可立即回收的空闲内存"
+    /// 从任务管理器的已用数字里挪走，不会真正增加可用内存上限；副作用是之后重新打开最近
+    /// 用过的文件/程序会因为缓存丢失而略慢。纯粹为满足"看数字"的需求而做。
+    /// 每次调用都会拉起一个带 UAC 提权的自身子进程执行实际清理，主程序全程保持普通权限。
+    /// </summary>
+    public async Task CleanStandbyListAsync(bool silent)
+    {
+        if (_standbyCleanInFlight) return;
+        _standbyCleanInFlight = true;
+        try
+        {
+            var ok = await StandbyListCleaner.CleanViaElevatedChildAsync();
+            if (!silent)
+            {
+                var failMsg = StandbyListCleaner.LastError is { } err ? $"释放失败：{err}" : "释放失败或已取消提权";
+                NotifyAutoClean?.Invoke(ok ? "已释放Windows系统占用内存" : failMsg);
+            }
+            else if (ok)
+            {
+                NotifyAutoClean?.Invoke("已自动释放Windows系统占用内存");
+            }
+        }
+        finally
+        {
+            _standbyCleanInFlight = false;
+        }
     }
 
     /// <summary>

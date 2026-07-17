@@ -136,6 +136,31 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- 待机内存列表清理 -->
+                    <TextBlock Text="释放Windows系统占用内存" Foreground="{StaticResource TextTertiaryBrush}" FontSize="11.5" Margin="0,20,0,6"/>
+                    <Border Style="{StaticResource GlassCard}" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="仅让任务管理器数字变小，不会真正增加可用内存；清理后重新打开最近用过的文件会略慢。需要管理员权限，每次触发会弹出 UAC 确认。"
+                                       FontSize="10.5" Foreground="{StaticResource TextTertiaryBrush}" TextWrapping="Wrap" LineHeight="15"/>
+
+                            <Grid Margin="0,14,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="定时自动清理" FontSize="12.5" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="按下方间隔后台自动触发，无需手动点击" FontSize="10.5" Foreground="{StaticResource TextTertiaryBrush}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <ToggleButton x:Name="AutoCleanStandbyToggle" Style="{StaticResource IosSwitch}" HorizontalAlignment="Right"/>
+                            </Grid>
+
+                            <TextBlock Text="清理间隔（分钟）" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,16,0,0"/>
+                            <Slider x:Name="StandbyIntervalSlider" Minimum="1" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True"
+                                    ValueChanged="StandbyIntervalSlider_ValueChanged" Margin="0,6,0,0"/>
+                            <TextBlock x:Name="StandbyIntervalLabel" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}" Margin="0,2,0,0"/>
+
+                            <Button Content="立即释放内存" Style="{StaticResource IosGhostButton}" Height="36" Margin="0,16,0,0"
+                                    Click="CleanStandbyNow_Click"/>
+                        </StackPanel>
+                    </Border>
+
                 </StackPanel>
             </ScrollViewer>
 
